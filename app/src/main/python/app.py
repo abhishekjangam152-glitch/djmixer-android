@@ -514,7 +514,7 @@ def index():
     shapes = {k: v[0] for k, v in brain.SHAPES.items()}
     page = PAGE.replace("__MOODS__", json.dumps(moods, ensure_ascii=False))
     page = page.replace("__SHAPES__", json.dumps(shapes, ensure_ascii=False)).replace("__LANGS__", json.dumps(langs))
-    return render_template_string(page)
+    return app.response_class(page, mimetype="text/html")   # plain HTML, no template engine
 
 
 def _num(v, default=None):

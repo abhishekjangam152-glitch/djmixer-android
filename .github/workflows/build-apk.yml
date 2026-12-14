@@ -27,6 +27,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Test the engine and pages before building
+        run: |
+          pip install -q numpy flask yt-dlp yt-dlp-ejs certifi
+          python tests/smoke.py
+
       - name: Android SDK parts (the SDK is preinstalled on GitHub's Ubuntu runners)
         run: |
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
