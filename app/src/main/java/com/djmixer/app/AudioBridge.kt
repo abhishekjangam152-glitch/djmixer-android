@@ -53,7 +53,14 @@ object AudioBridge {
             val info = MediaCodec.BufferInfo()
             var inDone = false
             var outDone = false
+            var lastProgress = System.currentTimeMillis()
+            val started = lastProgress
             while (!outDone) {
+                val now = System.currentTimeMillis()
+                // never hang: give up if nothing comes out for 20 s, or the whole song takes over 3 min
+                if (now - lastProgress > 20_000 || now - started > 180_000) {
+                    Log.w(TAG, "decode stalled, giving up: $inPath"); out.close(); return false
+                }
                 if (!inDone) {
                     val ib = codec.dequeueInputBuffer(TIMEOUT)
                     if (ib >= 0) {
@@ -84,6 +91,7 @@ object AudioBridge {
                             val chunk = if (pcmFloat) floatTo16(buf) else ByteArray(info.size).also { buf.get(it) }
                             out.write(chunk)
                             bytes += chunk.size
+                            lastProgress = System.currentTimeMillis()
                         }
                         codec.releaseOutputBuffer(ob, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outDone = true

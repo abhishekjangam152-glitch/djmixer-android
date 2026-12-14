@@ -3,6 +3,8 @@ DJMixer — local web app.  Run:  python app.py   then open http://localhost:505
 """
 import json
 import os
+import sys
+import time
 import shutil
 import threading
 import uuid
@@ -203,7 +205,8 @@ canvas#curve{width:100%;height:120px;display:block;background:#0b0b10;border-rad
   </div>
 </div>
 
-<div class="card hide" id="prog"><h3>PROGRESS</h3><div id="log"></div></div>
+<div class="card hide" id="prog"><h3>PROGRESS <span id="beat" style="font-weight:400;font-size:12px"></span></h3><div id="log"></div>
+  <div style="margin-top:8px;font-size:12px"><a href="#" id="dbg" style="color:var(--mut)">🐞 Copy debug info</a></div></div>
 
 <div class="card hide" id="res">
   <div class="bbox hide" id="brainBox">
@@ -268,6 +271,7 @@ window.djAddLink=u=>{document.querySelector('#srcTabs .tab[data-t="links"]').cli
 async function pullShared(){try{const q=await (await fetch('/queue')).json();(q.links||[]).forEach(u=>window.djAddLink(u));}catch(e){}}
 pullShared();document.addEventListener('visibilitychange',()=>{if(!document.hidden)pullShared()});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+if(PHONE){const ai=$('bAI');if(ai){ai.checked=false;ai.closest('label').style.display='none';}}
 if(PHONE){document.querySelector('.sub').textContent='Everything runs on your phone. Share a YouTube link to DJMixer, or describe a vibe.';}
 /* ---------- DJ BRAIN ---------- */
 $('examples').innerHTML=EXAMPLES.map(e=>`<span class="ex">${e}</span>`).join('');
@@ -333,10 +337,19 @@ async function run(fd){
   if(j.error){$('log').textContent=j.error;busy(false);return}
   poll(j.id);
 }
+let pollFails=0;
 async function poll(id){
-  const j=await (await fetch('/status/'+id)).json();
+  let j;
+  try{j=await (await fetch('/status/'+id)).json();pollFails=0;}
+  catch(e){                                   /* the engine didn't answer */
+    pollFails++;
+    if(pollFails>=8){$('beat').innerHTML='<span style="color:#ff8a8a">⚠️ The engine stopped. Android may have closed it. Close DJMixer completely and open it again.</span>';busy(false);return}
+    setTimeout(()=>poll(id),2000);return}
   $('log').textContent=j.log.join('\n');$('log').scrollTop=1e9;
-  if(j.state==='running'){setTimeout(()=>poll(id),1500);return}
+  if(j.state==='running'){
+    $('beat').textContent=`· ${fmt(j.elapsed)} so far`+(j.idle>45?` · working on this step for ${fmt(j.idle)}…`:'');
+    setTimeout(()=>poll(id),1500);return}
+  $('beat').textContent=j.elapsed?`· took ${fmt(j.elapsed)}`:'';
   busy(false);
   if(j.state==='error'){$('log').textContent+='\n\n❌ '+j.error;return}
   const R=j.result;
@@ -356,6 +369,9 @@ function showResult(id,R){
    <td>${p.want||p.mood}</td><td><span class="pill ${p.transition}">${p.transition}</span></td></tr>`).join('');
   gtxt.textContent=R.guide;$('res').scrollIntoView({behavior:'smooth'});
 }
+$('dbg').onclick=async e=>{e.preventDefault();const t=await (await fetch('/debug')).text();
+  try{await navigator.clipboard.writeText(t);alert('Debug info copied. Paste it to Claude.')}
+  catch(_){const w=document.createElement('textarea');w.value=t;document.body.appendChild(w);w.select();document.execCommand('copy');w.remove();alert('Debug info copied. Paste it to Claude.')}};
 $('mix').onclick=()=>startQuick('mix');$('guide').onclick=()=>startQuick('guide');
 $('load').onclick=()=>{const fd=baseForm('analyse');fd.append('seg','128');fd.append('arc',sArc.value);run(fd);};
 
@@ -481,18 +497,23 @@ document.querySelector('.big .bt[data-p="brainP"]').click();
 
 def _new_job():
     jid = uuid.uuid4().hex[:8]
-    JOBS[jid] = {"state": "running", "log": [], "result": None, "error": None}
+    JOBS[jid] = {"state": "running", "log": [], "result": None, "error": None, "t": time.time(), "t0": time.time()}
     return jid
 
 
 def _run(jid, fn):
     def go():
-        lg = JOBS[jid]["log"].append
+        def lg(msg):
+            JOBS[jid]["log"].append(msg)
+            JOBS[jid]["t"] = time.time()          # heartbeat: when did this job last make progress
+            print(msg, file=sys.stderr, flush=True)
         try:
             JOBS[jid]["result"] = fn(lg)
             JOBS[jid]["state"] = "done"
             lg("✅ Done!")
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             JOBS[jid]["error"] = str(e)
             JOBS[jid]["state"] = "error"
     threading.Thread(target=go, daemon=True).start()
@@ -725,7 +746,24 @@ def status(jid):
     j = JOBS.get(jid)
     if not j:
         return jsonify(state="error", error="unknown job", log=[])
-    return jsonify(state=j["state"], log=j["log"][-80:], result=j["result"], error=j["error"])
+    now = time.time()
+    return jsonify(state=j["state"], log=j["log"][-80:], result=j["result"], error=j["error"],
+                   idle=round(now - j.get("t", now)), elapsed=round(now - j.get("t0", now)))
+
+
+@app.route("/debug")
+def debug():
+    """Last lines of the engine log, for 'Copy debug info'."""
+    p = os.path.join(OUT, "engine.log")
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-300:]
+    except OSError:
+        lines = ["(no engine log yet)"]
+    import platform
+    head = f"DJMixer debug | python {platform.python_version()} | numpy {__import__('numpy').__version__} | " \
+           f"yt-dlp {__import__('yt_dlp').version.__version__} | android={engine.media.ON_ANDROID}\n"
+    return app.response_class(head + "".join(lines), mimetype="text/plain")
 
 
 @app.route("/file/<jid>/<kind>")

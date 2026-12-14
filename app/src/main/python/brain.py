@@ -293,7 +293,8 @@ def load_song(url, work, seg_beats, mood, log, meta=None, want_vocal=False):
             title = entry["title"]
         elif vid:
             log(f"Downloading: {(meta or {}).get('title', url)[:60]}")
-            wav, title = engine.download_audio(url, work, log, keep_dir=LIB_AUDIO)
+            wav, title = engine.with_timeout(engine.download_audio, engine.SONG_TIMEOUT, url, work, log,
+                                             keep_dir=LIB_AUDIO)
             info = getattr(engine.download_audio, "last_info", {}) or {}
             entry = {"title": title, "file": info.get("file", ""), "channel": info.get("channel", ""),
                      "views": info.get("views", 0), "analysis": {}, "added": time.time()}
@@ -314,7 +315,11 @@ def load_song(url, work, seg_beats, mood, log, meta=None, want_vocal=False):
         log(f"  🧠 already knows: {title[:50]}")
     else:
         t["prior"] = engine.energy_prior(mood)
-        engine.analyse(t, seg_beats, log, "all", want_vocal)
+        try:
+            engine.with_timeout(engine.analyse, engine.SONG_TIMEOUT, t, seg_beats, log, "all", want_vocal)
+        except Exception as e:
+            log(f"  !! skipped {title[:40]} ({e})")
+            return None
         if entry is not None and vid:
             entry.setdefault("analysis", {})[ckey] = {k: t[k] for k in _KEEP if k in t}
     if entry is not None and vid:

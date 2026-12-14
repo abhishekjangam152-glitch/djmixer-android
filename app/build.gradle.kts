@@ -12,15 +12,28 @@ android {
         applicationId = "com.djmixer.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = run
+        versionName = "1.0.$run"
         ndk { abiFilters += listOf("arm64-v8a") }       // S24 Ultra and every modern phone
     }
 
+    // A permanent key from GitHub Secrets (if set up) lets each update install over the old app.
+    val ks = System.getenv("DJMIXER_KEYSTORE")
+    signingConfigs {
+        if (ks != null && file(ks).exists()) {
+            create("djmixer") {
+                storeFile = file(ks)
+                storePassword = System.getenv("DJMIXER_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("DJMIXER_KEY_ALIAS") ?: "djmixer"
+                keyPassword = System.getenv("DJMIXER_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("djmixer") ?: signingConfigs.getByName("debug")
         }
     }
     packaging {

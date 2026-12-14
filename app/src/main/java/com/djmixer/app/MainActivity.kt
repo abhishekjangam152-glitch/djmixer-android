@@ -112,6 +112,41 @@ class MainActivity : AppCompatActivity() {
         MixService.start(this)
         handleShare(intent)
         waitForEngine()
+        askBatteryExemption()
+    }
+
+    /** Samsung/Android battery saving can freeze the engine mid-mix: ask once to be left alone. */
+    @SuppressLint("BatteryLife")
+    private fun askBatteryExemption() {
+        val prefs = getSharedPreferences("djmixer", MODE_PRIVATE)
+        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        if (pm.isIgnoringBatteryOptimizations(packageName) || prefs.getBoolean("askedBattery", false)) return
+        prefs.edit().putBoolean("askedBattery", true).apply()
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")))
+        } catch (_: Exception) {}
+    }
+
+    /** Coming back to the app: if Android closed the engine, start it again. */
+    override fun onResume() {
+        super.onResume()
+        if (splash.visibility == android.view.View.VISIBLE) return
+        Thread {
+            val alive = try {
+                (URL("$base/brain/status").openConnection() as HttpURLConnection).run {
+                    connectTimeout = 1500; readTimeout = 5000; responseCode == 200
+                }
+            } catch (_: Exception) { false }
+            if (!alive) ui.post {
+                MixService.started = false
+                MixService.start(this)
+                splash.alpha = 1f; splash.visibility = android.view.View.VISIBLE
+                splashText.text = "Restarting the mixing engine…"
+                tries = 0
+                waitForEngine()
+            }
+        }.start()
     }
 
     /** The Python engine needs a few seconds to start on first launch: poll, then show the app. */

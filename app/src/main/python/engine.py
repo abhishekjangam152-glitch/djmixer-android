@@ -133,7 +133,9 @@ def fits_mood(t, m, strict=True):
 def yt_opts(**extra):
     """Common yt-dlp options. YouTube needs a JavaScript engine since late 2025:
     the phone app ships QuickJS (path in DJMIXER_QJS); on the PC we use whatever is installed."""
-    o = {"quiet": True, "no_warnings": True, "no_color": True}
+    o = {"quiet": True, "no_warnings": True, "no_color": True,
+         "socket_timeout": 30, "retries": 3, "fragment_retries": 3,     # never wait forever on a stalled connection
+         "extractor_retries": 2}
     rt = {}
     qjs = os.environ.get("DJMIXER_QJS")
     if qjs and os.path.exists(qjs):
@@ -258,7 +260,7 @@ def download_audio(url, workdir, log=print, keep_dir=None):
     ]
     last_err = None
     for extra in attempts:
-        opts = yt_opts(outtmpl=tmpl, noplaylist=True, retries=3, **extra)
+        opts = yt_opts(outtmpl=tmpl, noplaylist=True, **extra)
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=True)
@@ -294,6 +296,29 @@ def to_wav(path, workdir):
     return media.decode(path, workdir)
 
 
+def with_timeout(fn, seconds, *a, **kw):
+    """Run fn in a helper thread; if it takes longer than `seconds`, give up on it (returns None)."""
+    import threading
+    box = {}
+
+    def run():
+        try:
+            box["v"] = fn(*a, **kw)
+        except Exception as e:
+            box["e"] = e
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    th.join(seconds)
+    if th.is_alive():
+        raise TimeoutError(f"took longer than {seconds // 60} min" if seconds >= 60 else f"took longer than {seconds} s")
+    if "e" in box:
+        raise box["e"]
+    return box.get("v")
+
+
+SONG_TIMEOUT = int(os.environ.get("DJMIXER_SONG_TIMEOUT", "240"))
+
+
 def gather_sources(items, workdir, log=print):
     """items: list of URLs or local file paths. Returns list of {'path','title','source'}."""
     tracks = []
@@ -309,7 +334,7 @@ def gather_sources(items, workdir, log=print):
                                "source": it})
             else:
                 log(f"Downloading: {it}")
-                p, t = download_audio(it, workdir, log)
+                p, t = with_timeout(download_audio, SONG_TIMEOUT, it, workdir, log)
                 log(f"  got: {t}")
                 tracks.append({"path": p, "title": t, "source": it})
         except Exception as e:  # keep going with the rest

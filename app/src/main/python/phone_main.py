@@ -21,6 +21,12 @@ def start(files_dir, cache_dir, qjs_path, port=5050):
             os.chmod(qjs_path, 0o755)
         except OSError:
             pass
+    out = os.path.join(files_dir, "output")
+    os.makedirs(out, exist_ok=True)
+    log = open(os.path.join(out, "engine.log"), "a", buffering=1, encoding="utf-8")
+    sys.stderr = log                                      # every error ends up in 'Copy debug info'
+    import faulthandler
+    faulthandler.enable(log)
     import app                                            # the same app as on the PC
     print("DJMixer engine running on the phone", file=sys.stderr)
     app.app.run(host="127.0.0.1", port=int(port), debug=False, threaded=True, use_reloader=False)
