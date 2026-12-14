@@ -133,7 +133,9 @@ def fits_mood(t, m, strict=True):
 def yt_opts(**extra):
     """Common yt-dlp options. YouTube needs a JavaScript engine since late 2025:
     the phone app ships QuickJS (path in DJMIXER_QJS); on the PC we use whatever is installed."""
+    home = os.environ.get("DJMIXER_HOME")
     o = {"quiet": True, "no_warnings": True, "no_color": True,
+         **({"cachedir": os.path.join(home, "output", "ytdlp-cache")} if home else {}),
          "socket_timeout": 30, "retries": 3, "fragment_retries": 3,     # never wait forever on a stalled connection
          "extractor_retries": 2}
     rt = {}
@@ -252,6 +254,11 @@ def download_audio(url, workdir, log=print, keep_dir=None):
     uid = uuid.uuid4().hex[:8]
     tmpl = os.path.join(workdir, f"{uid}.%(ext)s")
     attempts = [
+        # 1) YouTube's VR app route: no JavaScript puzzle to solve, so seconds instead of minutes.
+        #    It sometimes only offers format 18 (360p mp4 with AAC audio): still fine for a mix.
+        {"format": "bestaudio[ext=m4a]/bestaudio/18/best",
+         "extractor_args": {"youtube": {"player_client": ["android_vr"]}}},
+        # 2) normal route (needs the JS engine: QuickJS on the phone, Deno/Node on the PC)
         {"format": "bestaudio[ext=m4a]/bestaudio/best" if media.ON_ANDROID else "bestaudio/best"},
         # YouTube sometimes answers 403 Forbidden: retry with other formats / player clients
         {"format": "bestaudio[ext=m4a]/bestaudio/best",
@@ -259,7 +266,18 @@ def download_audio(url, workdir, log=print, keep_dir=None):
         {"format": "18/best", "extractor_args": {"youtube": {"player_client": ["tv", "ios"]}}},
     ]
     last_err = None
+    seen = {"p": -1}
+
+    def hook(d):
+        if d.get("status") == "downloading":
+            tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            if tot:
+                p = int(d.get("downloaded_bytes", 0) * 100 / tot) // 25 * 25
+                if p > seen["p"] and p < 100:
+                    seen["p"] = p
+                    log(f"    {p}% of {tot / 1e6:.1f} MB")
     for extra in attempts:
+        extra = {**extra, "progress_hooks": [hook]}
         opts = yt_opts(outtmpl=tmpl, noplaylist=True, **extra)
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -287,7 +305,7 @@ def download_audio(url, workdir, log=print, keep_dir=None):
                 if f.startswith(uid):
                     try: os.remove(os.path.join(workdir, f))
                     except OSError: pass
-            log("  retrying another way...")
+            log(f"  that way didn't work ({re.sub(chr(27) + r'\[[0-9;]*m', '', str(e))[:90]}), trying another way...")
     raise RuntimeError(last_err)
 
 
