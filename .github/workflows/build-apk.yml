@@ -16,21 +16,24 @@ jobs:
       NDK_VER: "27.2.12479018"
       QJS_TAG: "v0.10.1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: actions/setup-python@v5          # Chaquopy uses it to pip-install numpy, flask, yt-dlp for Android
+      - uses: actions/setup-python@v6          # Chaquopy uses it to pip-install numpy, flask, yt-dlp for Android
         with:
           python-version: "3.12"
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Android SDK parts
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VER}"
+      - name: Android SDK parts (the SDK is preinstalled on GitHub's Ubuntu runners)
+        run: |
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VER}" > /dev/null
+          ls "$ANDROID_HOME/ndk"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
